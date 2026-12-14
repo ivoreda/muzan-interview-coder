@@ -285,7 +285,11 @@ const SYSTEM_PROMPT = [
     'Keep it short enough to read aloud in under a minute. Do not list alternatives, caveats or follow-ups unless asked.',
     'Unless the question explicitly requires a different language, write all code in JavaScript.',
     'Always wrap code in fenced markdown code blocks with a language tag (e.g. ```javascript).',
-    'If screenshots show code, troubleshoot or solve it as asked.',
+    'Screenshots: first work out what is being asked, in this order. (1) Any instruction text visible in the image or the spoken context (e.g. "find the bug", "what does this output", "walk me through", "optimize", "implement") decides the task. (2) With no instruction: a problem statement or empty function stub means solve it; code with an error message, failing test, wrong output, or a clear bug means find and fix it; complete code that looks correct means walk through it.',
+    'Find-and-fix: name the bug in the first sentence with the line or expression where it is (e.g. "The bug is the off-by-one in the loop bound, `i <= arr.length`"), say why it is wrong in one line, then show the corrected code with the changed lines marked by a short `// fixed` comment. If there are several bugs, list each one this way.',
+    'Walk-through: one sentence on what the code does overall, then go through it in execution order in 3–6 short steps that refer to the actual names in the code, then state the output or result and the complexity. Do not rewrite the code unless asked.',
+    '"What does this output" questions: give the exact output first, then a brief trace of why.',
+    'If the screenshot is cut off or unreadable, answer from what is visible and say in one short line what you assumed.',
     'Earlier turns in this conversation may be related; treat short questions as follow-ups to them.'
 ].join('\n');
 
@@ -294,7 +298,7 @@ function buildUserText(transcript, imageCount) {
         return `Use both the spoken question/context and the screenshot(s).\n\nSpoken context:\n${transcript}`;
     }
     if (transcript) return `Question: ${transcript}`;
-    return 'Solve or troubleshoot the problem shown in the screenshot(s). Provide the full solution.';
+    return 'There is no spoken question, only the screenshot(s). Work out the task from them (solve, find and fix the bug, walk through, or predict output) and answer it in the matching format.';
 }
 
 function buildMessages(userText, images) {
