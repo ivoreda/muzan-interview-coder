@@ -14,8 +14,41 @@
     }
     providerSelect.onchange = updateProviderForm;
     const keyDialog = document.getElementById('key-settings');
+    const help = document.getElementById('shortcut-help');
+    const shortcuts = new Map([
+      [' ', 'listen'], ['Enter', 'answer'], ['s', 'screenshot'], ['a', 'multi'],
+      ['Escape', 'cancel'], ['Shift+r', 'reset'], ['h', 'toggleWindow'],
+      ['ArrowUp', 'scrollUp'], ['ArrowDown', 'scrollDown'],
+      ['Shift+ArrowUp', 'moveUp'], ['Shift+ArrowDown', 'moveDown'],
+      ['Shift+ArrowLeft', 'moveLeft'], ['Shift+ArrowRight', 'moveRight'],
+      ['?', 'help']
+    ]);
+    const repeatable = new Set(['scrollUp', 'scrollDown',
+      'moveUp', 'moveDown', 'moveLeft', 'moveRight']);
+    api.on('global-keys', ({ show, quit }) => {
+      document.getElementById('show-key').textContent = show ? 'H hide · ' + show + ' show' : 'Hide unavailable';
+      document.getElementById('quit-key').textContent = quit || 'Unavailable';
+    });
+    window.addEventListener('keydown', (event) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey ||
+          event.metaKey || !keyDialog.hidden) return;
+      if (event.target.isContentEditable || event.target.closest?.('input, textarea, select, button, a, [role="button"]')) return;
+      let key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+      if (event.shiftKey && key !== '?' && key !== '+') key = 'Shift+' + key;
+      const action = shortcuts.get(key);
+      if (!action) return;
+      event.preventDefault();
+      if (event.repeat && !repeatable.has(action)) return;
+      if (action === 'help' || (action === 'cancel' && !help.hidden)) {
+        help.hidden = !help.hidden;
+        renderInstructions();
+      }
+      else api.shortcut(action);
+    });
     const keyInput = document.getElementById('api-key');
     async function openKeySettings() {
+      help.hidden = true;
+      renderInstructions();
       try {
         providerStatus = await api.keyStatus();
       } catch (_) { return; }
@@ -63,6 +96,22 @@
 
   const $ = (id) => document.getElementById(id);
   const banner = $('instruction-banner');
+  const instructionText = $('instruction-text');
+  let instruction = '';
+  if (window.ResizeObserver) {
+    new window.ResizeObserver(() => {
+      document.body.style.setProperty('--content-top', Math.max(55, banner.offsetHeight + 10) + 'px');
+    }).observe(banner);
+  }
+
+  function renderInstructions() {
+    instructionText.textContent = help.hidden ? instruction : instruction.replace(/\s*\|\s*\? keys$/, '');
+    if (help.hidden) return;
+    for (const item of help.children) {
+      const key = item.querySelector('b')?.textContent;
+      item.hidden = !!key && instruction.split(/[|·]/).some(part => part.trim().startsWith(key + ' '));
+    }
+  }
   const overlay = $('response-overlay');
   const responseBox = $('response-box');
   const statusEl = $('response-status');
@@ -158,7 +207,8 @@
 
   function updateBanner(text, show = true) {
     banner.style.opacity = show ? '1' : '0';
-    if (text) banner.textContent = text;
+    if (text) instruction = text;
+    renderInstructions();
   }
 
   function setTranscriptPreview(text, listening) {
@@ -233,7 +283,9 @@
     api.sendAudio(pcm.buffer);
   }
 
+  let captureVersion = 0;
   function stopAudioCapture() {
+    captureVersion++;
     if (captureNode) {
       try { captureNode.disconnect(); } catch (_) {}
       if (captureNode.port) captureNode.port.onmessage = null;
@@ -254,9 +306,8 @@
     }
   }
 
-  async function startAudioCapture({ echoCancellation = false } = {}) {
-    stopAudioCapture();
-    mediaStream = await navigator.mediaDevices.getUserMedia({
+  async function startAudioCapture({ echoCancellation = false } = {}, version) {
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
         echoCancellation,
@@ -264,6 +315,11 @@
       }
     });
 
+    if (version !== captureVersion) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    mediaStream = stream;
     audioContext = new AudioContext({ sampleRate: 24000 });
     const source = audioContext.createMediaStreamSource(mediaStream);
     sinkGain = audioContext.createGain();
@@ -271,9 +327,11 @@
 
     try {
       await audioContext.audioWorklet.addModule('audio-worklet.js');
+      if (version !== captureVersion) return;
       captureNode = new AudioWorkletNode(audioContext, 'pcm-batch');
       captureNode.port.onmessage = (event) => handleSamples(event.data);
     } catch (err) {
+      if (version !== captureVersion) return;
       // Fallback for environments where worklets can't load.
       console.warn('AudioWorklet unavailable, falling back to ScriptProcessor:', err);
       captureNode = audioContext.createScriptProcessor(4096, 1, 1);
@@ -307,6 +365,12 @@
     if (!answerText) timerLabel = 'Answering…';
     answerText += delta;
     scheduleRender();
+  });
+
+  api.on('answer-cancelled', () => {
+    if (!answering) return;
+    answering = false;
+    stopTimer('Cancelled · Enter to retry');
   });
 
   api.on('answer-done', ({ text, elapsedMs, note } = {}) => {
@@ -367,10 +431,14 @@
   });
 
   api.on('start-listening', async (options) => {
+    stopAudioCapture();
+    const version = captureVersion;
     try {
-      await startAudioCapture(options);
+      await startAudioCapture(options, version);
+      if (version !== captureVersion) return;
       setTranscriptPreview('', true);
     } catch (err) {
+      if (version !== captureVersion) return;
       stopAudioCapture();
       updateBanner('Microphone access denied: ' + err.message, true);
       api.listenFailed(err.message);

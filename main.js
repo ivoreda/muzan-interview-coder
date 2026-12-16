@@ -1,4 +1,4 @@
-const { app, BrowserWindow, globalShortcut, ipcMain, nativeImage, clipboard, dialog, screen, safeStorage } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, nativeImage, clipboard, dialog, safeStorage } = require('electron');
 const path = require('path');
 const screenshot = require('screenshot-desktop');
 const fs = require('fs');
@@ -20,11 +20,7 @@ const DEFAULT_SHORTCUTS = {
     toggleWindow: 'CommandOrControl+Shift+W',
     quit: 'CommandOrControl+Shift+Q',
     scrollDown: 'CommandOrControl+Shift+J',
-    scrollUp: 'CommandOrControl+Shift+K',
-    opacityDown: 'CommandOrControl+Shift+9',
-    opacityUp: 'CommandOrControl+Shift+0',
-    shrink: 'CommandOrControl+Shift+-',
-    grow: 'CommandOrControl+Shift+='
+    scrollUp: 'CommandOrControl+Shift+K'
 };
 
 function fatalConfigError(message) {
@@ -174,17 +170,12 @@ function key(name) {
 }
 
 function idleInstruction() {
-    if (multiPageMode && screenshots.length) {
-        return `Multi-mode: ${screenshots.length} shot(s). ${key('multi')}: add | ${key('answer')}: answer | ${key('screenshot')}: image-only`;
-    }
-    const listenPrefix = isListening ? `Listening… ${key('listen')}: stop | ` : '';
-    if (stage === 2) {
-        return `${listenPrefix}${key('answer')}: Answer / follow-up | ${key('scrollDown')}/${key('scrollUp')}: Scroll | ${key('reset')}: Reset | ${key('toggleWindow')}: Hide`;
-    }
-    if (isListening) {
-        return `${listenPrefix}${key('answer')}: Answer | ${key('multi')}: Add screenshot`;
-    }
-    return `${key('listen')}: Listen | ${key('answer')}: Answer | ${key('screenshot')}: Screenshot | ${key('multi')}: Multi | ${key('toggleWindow')}: Hide | ${key('quit')}: Quit`;
+    const voice = isListening ? 'Space to stop & answer' : 'Space to listen';
+    const context = screenshots.length
+        ? `${screenshots.length} queued · A add · Enter answer`
+        : isListening ? 'A add screenshot · Esc cancel'
+        : stage === 2 ? '↑↓ scroll · Shift+R reset' : 'S solve screen · A add screenshot';
+    return `${voice}   |   ${context}   |   ? keys`;
 }
 
 function canSendToRenderer() {
@@ -219,7 +210,7 @@ function hideInstruction() {
 }
 
 function sendError(message) {
-    sendToRenderer('error', { message, hint: `Press ${key('reset')} to reset and try again` });
+    sendToRenderer('error', { message, hint: `Press Shift+R to reset and try again` });
 }
 
 // ---------- Transcript ----------
@@ -251,6 +242,7 @@ function clearTranscriptState() {
 
 async function captureScreenshot() {
     log('Screenshot: capturing…');
+    const restoreFocus = canSendToRenderer() && mainWindow.isFocused();
     hideInstruction();
     if (canSendToRenderer()) mainWindow.hide();
     await new Promise(res => setTimeout(res, 200));
@@ -270,7 +262,10 @@ async function captureScreenshot() {
         log(`Screenshot: captured (${Math.round(png.length / 1024)}KB png → ${Math.round(jpeg.length / 1024)}KB jpeg)`);
         return jpeg.toString('base64');
     } finally {
-        if (canSendToRenderer()) mainWindow.showInactive();
+        if (canSendToRenderer()) {
+            if (restoreFocus) mainWindow.show();
+            else mainWindow.showInactive();
+        }
         showWindow = true;
     }
 }
@@ -331,8 +326,9 @@ async function streamModel(messages, signal, onDelta) {
 
 async function answerNow({ imagesOnly = false } = {}) {
     if (!requireApiKey()) return;
+    if (finishingVoice) return;
     if (answerInFlight) {
-        flashInstruction(`Still answering… ${key('reset')} to cancel`);
+        flashInstruction(`Still answering… Esc to cancel`);
         return;
     }
 
@@ -372,7 +368,7 @@ async function answerNow({ imagesOnly = false } = {}) {
         const startedAt = Date.now();
         const userText = buildUserText(transcript, images.length);
         sendToRenderer('answer-start', { label: 'Thinking…' });
-        updateInstruction(`Answering… ${key('reset')}: cancel | ${key('scrollDown')}/${key('scrollUp')}: Scroll`);
+        updateInstruction(`Answering… Esc cancel | ↑↓ scroll | ? keys`);
 
         const { text, finishReason } = await streamModel(
             buildMessages(userText, images),
@@ -497,18 +493,51 @@ function startListeningSession() {
     log('Listen: on');
 }
 
-function toggleListening() {
-    if (isListening) {
+let finishingVoice = false;
+
+async function toggleListening() {
+    if (finishingVoice) return;
+    if (!isListening) {
+        if (answerInFlight) return flashInstruction('Wait for the answer before starting another question');
+        return startListeningSession();
+    }
+
+    // Stop recording now, keeping the socket alive for the final transcript.
+    const session = sttSession;
+    finishingVoice = true;
+    isListening = false;
+    sendToRenderer('stop-listening');
+    updateInstruction('Finishing transcript…');
+    try {
+        await session.flush(1500);
+        if (session !== sttSession) return;
+        for (const [, text] of livePartialEntries()) transcriptBuffer.append(text.trim());
+        stopListeningSession({ notifyRenderer: false });
+    } finally {
+        finishingVoice = false;
+    }
+    updateInstruction();
+    return answerNow();
+}
+
+function cancelAction() {
+    if (currentAbort) {
+        currentAbort.abort();
+        sendToRenderer('answer-cancelled');
+    } else if (isListening || finishingVoice) {
         stopListeningSession();
         clearTranscriptState();
-        updateInstruction();
-    } else {
-        startListeningSession();
-    }
+    } else if (screenshots.length) {
+        screenshots.pop();
+        multiPageMode = screenshots.length > 0;
+        if (!multiPageMode && stage === 1) stage = history.length ? 2 : 0;
+    } else return;
+    updateInstruction();
 }
 
 function resetProcess() {
     log('Reset');
+    if (finishingVoice) stopListeningSession();
     if (currentAbort) currentAbort.abort();
     screenshots = [];
     multiPageMode = false;
@@ -525,6 +554,7 @@ function showMainWindow() {
     if (!canSendToRenderer()) return;
     mainWindow.showInactive();
     sendToRenderer('show-app', { showResponse: stage === 2 || answerInFlight });
+    pushTranscriptPreview();
     updateInstruction();
     showWindow = true;
     log('Window: shown');
@@ -535,23 +565,6 @@ function hideMainWindow() {
     if (canSendToRenderer()) mainWindow.hide();
     showWindow = false;
     log('Window: hidden');
-}
-
-function adjustOpacity(delta) {
-    if (!canSendToRenderer()) return;
-    const next = Math.max(0.2, Math.min(1, Math.round((mainWindow.getOpacity() + delta) * 10) / 10));
-    mainWindow.setOpacity(next);
-    flashInstruction(`Opacity ${Math.round(next * 100)}%`, 1000);
-}
-
-function resizeWindow(factor) {
-    if (!canSendToRenderer()) return;
-    const bounds = mainWindow.getBounds();
-    const { workArea } = screen.getDisplayMatching(bounds);
-    const width = Math.max(420, Math.min(workArea.width, Math.round(bounds.width * factor)));
-    const height = Math.max(320, Math.min(workArea.height, Math.round(bounds.height * factor)));
-    mainWindow.setBounds({ x: bounds.x, y: bounds.y, width, height });
-    flashInstruction(`Size ${width}×${height}`, 1000);
 }
 
 ipcMain.on('audio-chunk', (event, pcm) => {
@@ -607,6 +620,7 @@ function createWindow() {
 
     mainWindow.webContents.on('did-finish-load', () => {
         updateInstruction();
+        sendToRenderer('global-keys', { show: availableShortcut('toggleWindow'), quit: availableShortcut('quit') });
         if (failedShortcuts.length) {
             flashInstruction(`Shortcut(s) in use by another app: ${failedShortcuts.join(', ')} — change them in config.json`, 8000);
         }
@@ -625,8 +639,9 @@ function createWindow() {
 
 async function onScreenshotSolve() {
     if (!requireApiKey()) return;
+    if (finishingVoice) return;
     if (answerInFlight) {
-        flashInstruction(`Still answering… ${key('reset')} to cancel`);
+        flashInstruction(`Still answering… Esc to cancel`);
         return;
     }
     try {
@@ -654,30 +669,51 @@ async function onMultiCapture() {
     }
 }
 
-function registerShortcuts() {
-    const actions = {
-        listen: toggleListening,
-        answer: () => answerNow(),
-        screenshot: onScreenshotSolve,
-        multi: onMultiCapture,
-        reset: resetProcess,
-        toggleWindow: () => (showWindow ? hideMainWindow() : showMainWindow()),
-        quit: () => {
-            log('Quit requested');
-            stopListeningSession({ notifyRenderer: false });
-            app.quit();
-        },
-        scrollDown: () => sendToRenderer('scroll-response', 1),
-        scrollUp: () => sendToRenderer('scroll-response', -1),
-        opacityDown: () => adjustOpacity(-0.1),
-        opacityUp: () => adjustOpacity(0.1),
-        shrink: () => resizeWindow(0.9),
-        grow: () => resizeWindow(1.1)
-    };
+const actions = {
+    listen: toggleListening,
+    answer: () => answerNow(),
+    screenshot: onScreenshotSolve,
+    multi: onMultiCapture,
+    reset: resetProcess,
+    toggleWindow: () => (showWindow ? hideMainWindow() : showMainWindow()),
+    quit: () => {
+        log('Quit requested');
+        stopListeningSession({ notifyRenderer: false });
+        app.quit();
+    },
+    scrollDown: () => sendToRenderer('scroll-response', 1),
+    scrollUp: () => sendToRenderer('scroll-response', -1)
+};
 
+const overlayMoves = new Map([
+    ['moveUp', [0, -1]], ['moveDown', [0, 1]],
+    ['moveLeft', [-1, 0]], ['moveRight', [1, 0]]
+]);
+const registeredActions = new Set();
+
+function availableShortcut(name) {
+    return registeredActions.has(name) ? key(name) : '';
+}
+
+ipcMain.on('overlay-shortcut', (event, name) => {
+    if (event.sender !== mainWindow?.webContents || !mainWindow.isFocused()) return;
+    if (name === 'cancel') return cancelAction();
+    if (overlayMoves.has(name)) {
+        const [x, y] = overlayMoves.get(name);
+        return stepWindow(x * MOVE_TICK_PX, y * MOVE_TICK_PX);
+    }
+    if (name === 'toggleWindow' && !availableShortcut(name)) {
+        return flashInstruction('Set a working global show shortcut before hiding');
+    }
+    if (typeof name === 'string' && name !== 'quit' && Object.hasOwn(actions, name)) actions[name]();
+});
+
+function registerShortcuts() {
+    registeredActions.clear();
     failedShortcuts = [];
     for (const [name, handler] of Object.entries(actions)) {
         const accelerator = config.shortcuts[name];
+        if (name === 'listen' && /^space$/i.test(accelerator)) continue;
         if (!accelerator) continue; // disabled in config
         let ok = false;
         try {
@@ -685,7 +721,8 @@ function registerShortcuts() {
         } catch (err) {
             log(`Shortcut "${name}" has an invalid accelerator "${accelerator}":`, err.message);
         }
-        if (!ok) failedShortcuts.push(`${name} (${key(name)})`);
+        if (ok) registeredActions.add(name);
+        else failedShortcuts.push(`${name} (${key(name)})`);
     }
     if (failedShortcuts.length) log('Failed to register shortcuts:', failedShortcuts.join(', '));
 }

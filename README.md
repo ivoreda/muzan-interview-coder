@@ -46,24 +46,41 @@ These are also the defaults when no config file exists.
 
 ## Usage
 
-On macOS `CommandOrControl` means **Cmd**; on Windows/Linux it means **Ctrl**. The banner shows the actual keys.
+### With the overlay focused
 
-### Live listening (spoken questions)
-- **Cmd/Ctrl+Shift+V** (`listen`): Toggle the listen session on/off. The live transcript and a mic-level meter appear on the right.
+Press **?** to expand the shortcut list in the banner. Press **?** again or **Esc** to collapse it. These keys stay out of text fields and settings.
+
+| Key | Action |
+| --- | --- |
+| Space | Start listening, then stop and answer on the next tap |
+| S | Solve a screenshot or finish queued shots using images only |
+| A | Add a screenshot without answering |
+| Enter | Answer with queued images and speech, keeping the mic on if active |
+| Esc | Collapse the list, cancel an answer, discard active speech, or remove the last queued image, in that order |
+| Shift + R | Reset conversation and captures |
+| ↑ / ↓ | Scroll the answer |
+| Shift + arrows | Move the window |
+| H | Hide the overlay. Use the global show shortcut to bring it back |
+
+### Global shortcuts
+
+These also work from other apps. Use **Cmd** on macOS and **Ctrl** on Windows/Linux. The `shortcuts` config controls these global bindings.
+
+#### Live listening (spoken questions)
+- With the overlay focused, tap **Space** to listen. Tap **Space** again to stop and get an answer, including any queued screenshots. Repeat for follow-ups. Space keeps its usual behavior in settings and on buttons.
+- From another app, use **Cmd/Ctrl+Shift+V** (`listen`) for the same start and stop-and-answer action.
 - **Cmd/Ctrl+Shift+Enter** (`answer`): Answer now using the recent transcript plus any screenshots you captured. If someone is mid-sentence, it waits briefly for that last bit to finish transcribing. Press it again after an answer to ask a follow-up.
 
-### Capture & process (on-screen / code)
+#### Capture & process (on-screen / code)
 - **Cmd/Ctrl+Shift+S** (`screenshot`): Take a screenshot and solve from images only (or finalize Multi-mode as image-only).
 - **Cmd/Ctrl+Shift+A** (`multi`): Capture into **Multi-mode** without solving. Then use **Answer** to include spoken context, or **S** for image-only.
 
-### Reading the answer
+#### Reading the answer
 Answers stream in as they're generated, with syntax highlighting and a **Copy** button on each code block.
 - **Cmd/Ctrl+Shift+J / K** (`scrollDown` / `scrollUp`): Scroll the answer.
-- **Cmd/Ctrl+Shift+9 / 0** (`opacityDown` / `opacityUp`): Adjust window opacity.
-- **Cmd/Ctrl+Shift+- / =** (`shrink` / `grow`): Resize the window.
 - **Cmd/Ctrl+Shift+Arrow keys**: Move the window (hold to move continuously).
 
-### Application control
+#### Application control
 - **Cmd/Ctrl+Shift+R** (`reset`): Cancel an in-progress answer and clear screenshots, transcript, conversation history and results. The listen session stays on.
 - **Cmd/Ctrl+Shift+W** (`toggleWindow`): Hide/show the window.
 - **Cmd/Ctrl+Shift+Q** (`quit`): Quit.
@@ -72,9 +89,9 @@ If a shortcut is already taken by another app, the banner tells you which one; r
 
 ## How it works
 1. Launch the app using `npm start`.
-2. When the interview starts, press **listen** once.
-3. For spoken questions: after the question is asked, press **answer**.
-4. For on-screen problems or code to troubleshoot: **multi** (or **screenshot** for image-only solve). To combine speech and screen, capture with **multi**, then press **answer**.
+2. Focus the overlay and tap **Space** to listen.
+3. Tap **Space** again to stop and answer.
+4. For on-screen problems or code to troubleshoot: press **S** for an image-only answer. To combine speech and screen, capture with **A**, then press **Enter**.
 5. The answer streams into the overlay window.
 
 ## Install

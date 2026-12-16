@@ -4,6 +4,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const RECEIVE_CHANNELS = new Set([
   'open-api-key-settings',
+  'global-keys',
+  'answer-cancelled',
   'answer-start',
   'answer-delta',
   'answer-done',
@@ -26,6 +28,7 @@ contextBridge.exposeInMainWorld('muzan', {
     if (!RECEIVE_CHANNELS.has(channel)) throw new Error(`Unknown channel: ${channel}`);
     ipcRenderer.on(channel, (_event, ...args) => callback(...args));
   },
+  shortcut: (name) => ipcRenderer.send('overlay-shortcut', name),
   sendAudio(arrayBuffer) {
     ipcRenderer.send('audio-chunk', arrayBuffer);
   },
